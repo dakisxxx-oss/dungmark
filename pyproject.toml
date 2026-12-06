@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dungmark"
+version = "0.1.0"
+description = "Convert files to clean Markdown for LLMs. Token estimates, page markers, and RAG chunks."
+readme = { file = "README.md", content-type = "text/markdown" }
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Darius Ražauskas" }]
+keywords = ["mcp", "markdown", "llm", "rag", "pdf", "docx", "markitdown"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Text Processing :: Markup :: Markdown",
+  "Typing :: Typed",
+]
+dependencies = ["mcp>=2.3"]
+
+[project.optional-dependencies]
+pdf = ["pypdf>=5"]
+office = ["python-docx>=1.1", "openpyxl>=3.1", "python-pptx>=1.0"]
+all = ["pypdf>=5", "python-docx>=1.1", "openpyxl>=3.1", "python-pptx>=1.0"]
+dev = ["pytest>=8"]
+
+[project.urls]
+Homepage = "https://github.com/dakisxxx-oss/dungmark"
+Repository = "https://github.com/dakisxxx-oss/dungmark"
+Issues = "https://github.com/dakisxxx-oss/dungmark/issues"
+Changelog = "https://github.com/dakisxxx-oss/dungmark/blob/main/CHANGELOG.md"
+
+[project.scripts]
+dungmark = "dungmark.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+dungmark = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
