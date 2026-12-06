@@ -1,0 +1,32 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.dakisxxx-oss/dungmark",
+  "title": "dungmark",
+  "description": "Convert files and URLs to Markdown for LLMs. Local stdio MCP server.",
+  "websiteUrl": "https://github.com/dakisxxx-oss/dungmark",
+  "repository": {
+    "url": "https://github.com/dakisxxx-oss/dungmark",
+    "source": "github",
+    "id": "1485907670"
+  },
+  "version": "0.2.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "dungmark",
+      "version": "0.2.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp",
+          "description": "Start the MCP server on stdio."
+        }
+      ]
+    }
+  ]
+}

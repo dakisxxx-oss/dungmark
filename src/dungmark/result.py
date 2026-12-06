@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from dungmark.tokens import estimate_tokens
+from dungmark.tokens import count_tokens, estimate_tokens
 
 _PLAIN = re.compile(r"[A-Za-z0-9_./:@+-]+")
 
@@ -20,12 +20,15 @@ class Document:
 
     @property
     def markdown(self) -> str:
+        tokens, method = count_tokens(self.body)
         lines = [
             "---",
             f"source: {_yaml(self.source)}",
             f"kind: {self.kind}",
             f"chars: {len(self.body)}",
             f"tokens_estimate: {estimate_tokens(self.body)}",
+            f"tokens: {tokens}",
+            f"tokens_method: {method}",
         ]
         if self.truncated:
             lines.append("truncated: true")

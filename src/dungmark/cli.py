@@ -10,7 +10,7 @@ from dungmark.batch import convert_folder
 from dungmark.chunk import chunk_markdown, to_jsonl
 from dungmark.convert import convert
 from dungmark.errors import ConvertError
-from dungmark.tokens import estimate_tokens
+from dungmark.tokens import count_tokens, estimate_tokens
 from dungmark.version import __version__
 
 
@@ -36,6 +36,12 @@ def main(argv: list[str] | None = None) -> int:
         "--no-by-heading",
         action="store_true",
         help="Chunk by size only, ignoring headings",
+    )
+    convert_cmd.add_argument(
+        "--overlap",
+        type=int,
+        default=0,
+        help="Characters copied from the end of one chunk to the start of the next (default 0)",
     )
     convert_cmd.add_argument("--max-chars", type=int, default=0, help="Cut the Markdown body to this many characters")
     convert_cmd.add_argument("--pages", default="", help="PDF pages, PPTX slides, or XLSX sheets, e.g. 1-3,5")
@@ -88,6 +94,7 @@ def _convert(args: argparse.Namespace) -> int:
             pages=args.pages,
             chunks=args.chunks,
             chunk_size=args.chunk_size,
+            overlap=args.overlap,
             limit=args.limit,
         )
         print(text, end="")
@@ -98,10 +105,22 @@ def _convert(args: argparse.Namespace) -> int:
 
 
 def _emit(markdown: str, body: str, args: argparse.Namespace, *, source: str) -> None:
-    chunks = chunk_markdown(body, max_chars=args.chunk_size, by_heading=not args.no_by_heading) if args.chunks else []
+    chunks = (
+        chunk_markdown(
+            body,
+            max_chars=args.chunk_size,
+            by_heading=not args.no_by_heading,
+            overlap=args.overlap,
+        )
+        if args.chunks
+        else []
+    )
+    tokens, method = count_tokens(body)
     print(f"source: {source}", file=sys.stderr)
     print(f"chars: {len(body)}", file=sys.stderr)
     print(f"tokens_estimate: {estimate_tokens(body)}", file=sys.stderr)
+    print(f"tokens: {tokens}", file=sys.stderr)
+    print(f"tokens_method: {method}", file=sys.stderr)
     if args.chunks and not args.output:
         print(f"chunks: {len(chunks)}", file=sys.stderr)
         sys.stdout.write(to_jsonl(chunks))

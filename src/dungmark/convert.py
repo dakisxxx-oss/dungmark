@@ -8,6 +8,7 @@ from pathlib import Path
 
 from dungmark.converters.csvdata import convert_csv
 from dungmark.converters.docx import convert_docx
+from dungmark.converters.epub import convert_epub
 from dungmark.converters.html import convert_html
 from dungmark.converters.image import convert_image
 from dungmark.converters.pdf import convert_pdf
@@ -15,8 +16,9 @@ from dungmark.converters.pptx import convert_pptx
 from dungmark.converters.text import convert_json, convert_text
 from dungmark.converters.xlsx import convert_xlsx
 from dungmark.errors import ConvertError
-from dungmark.fetch import MAX_BYTES, download
+from dungmark.fetch import download, max_bytes
 from dungmark.pages import PageRange, parse_pages
+from dungmark.paths import ensure_allowed
 from dungmark.result import Document, limit_body
 
 _BY_SUFFIX = {
@@ -42,6 +44,7 @@ _BY_SUFFIX = {
     ".bmp": "image",
     ".tif": "image",
     ".tiff": "image",
+    ".epub": "epub",
 }
 
 _PAGED = {"pdf", "pptx", "xlsx"}
@@ -62,20 +65,22 @@ def convert(
 
 
 def convert_path(path: Path, *, max_chars: int = 0, pages: str = "") -> Document:
-    if not path.exists():
-        raise ConvertError(f"No such file: {path}")
-    if not path.is_file():
-        raise ConvertError(f"Not a file: {path}")
-    _check_size(path)
-    kind = _BY_SUFFIX.get(path.suffix.lower())
+    resolved = ensure_allowed(path)
+    if not resolved.exists():
+        raise ConvertError(f"No such file: {path}", code="not_found")
+    if not resolved.is_file():
+        raise ConvertError(f"Not a file: {path}", code="not_a_file")
+    _check_size(resolved)
+    kind = _BY_SUFFIX.get(resolved.suffix.lower())
     if kind is None:
-        kind = _sniff_path(path)
+        kind = _sniff_path(resolved)
     if kind is None:
         raise ConvertError(
-            f"Unsupported file type {path.suffix or '(no extension)'}: {path.name}. "
-            "Supported: pdf, docx, xlsx, pptx, html, csv, tsv, json, txt, md, png, jpg, gif, webp."
+            f"Unsupported file type {resolved.suffix or '(no extension)'}: {resolved.name}. "
+            "Supported: pdf, docx, xlsx, pptx, epub, html, csv, tsv, json, txt, md, png, jpg, gif, webp.",
+            code="unsupported_type",
         )
-    return _finish(path, kind, source=str(path), max_chars=max_chars, pages=parse_pages(pages))
+    return _finish(resolved, kind, source=str(path), max_chars=max_chars, pages=parse_pages(pages))
 
 
 def convert_url(
@@ -92,7 +97,10 @@ def convert_url(
         if kind is None:
             kind = _sniff_path(path, content_type=content_type)
         if kind is None:
-            raise ConvertError(f"Could not tell what {url} is. Give it a known extension or content type.")
+            raise ConvertError(
+                f"Could not tell what {url} is. Give it a known extension or content type.",
+                code="unsupported_type",
+            )
         # Converters key off the suffix. Rename when sniffing disagreed with the URL.
         wanted = _suffix_for(kind, Path(filename).suffix.lower())
         if path.suffix.lower() != wanted:
@@ -131,16 +139,19 @@ def _run(path: Path, kind: str, pages: PageRange | None) -> tuple[str, list[str]
         return convert_xlsx(path, pages)
     if kind == "pptx":
         return convert_pptx(path, pages)
-    raise ConvertError(f"No converter for {kind}.")
+    if kind == "epub":
+        return convert_epub(path)
+    raise ConvertError(f"No converter for {kind}.", code="unsupported_type")
 
 
 def _check_size(path: Path) -> None:
     try:
         size = path.stat().st_size
     except OSError as exc:
-        raise ConvertError(f"Could not read {path}: {exc.strerror}") from exc
-    if size > MAX_BYTES:
-        raise ConvertError(f"{path.name} is larger than {MAX_BYTES} bytes.")
+        raise ConvertError(f"Could not read {path}: {exc.strerror}", code="convert_failed") from exc
+    limit = max_bytes()
+    if size > limit:
+        raise ConvertError(f"{path.name} is larger than {limit} bytes.", code="too_large")
 
 
 def _sniff_path(path: Path, content_type: str = "") -> str | None:
@@ -160,6 +171,7 @@ def _sniff_path(path: Path, content_type: str = "") -> str | None:
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+        "application/epub+zip": "epub",
     }.get(typed)
     if from_type:
         return from_type
@@ -171,19 +183,27 @@ def _sniff_path(path: Path, content_type: str = "") -> str | None:
     if data.startswith(b"RIFF") and len(data) >= 12 and data[8:12] == b"WEBP":
         return "image"
     if data.startswith(b"PK\x03\x04"):
-        return _office_kind(path.read_bytes())
+        return _zip_kind(path.read_bytes())
     head = data.lstrip()[:400].lower()
     if head.startswith((b"<!doctype html", b"<html", b"<head", b"<body")):
         return "html"
     return None
 
 
-def _office_kind(data: bytes) -> str | None:
+def _zip_kind(data: bytes) -> str | None:
     try:
         archive = zipfile.ZipFile(BytesIO(data))
     except zipfile.BadZipFile:
         return None
     names = archive.namelist()
+    if "mimetype" in names:
+        try:
+            if archive.read("mimetype").strip() == b"application/epub+zip":
+                return "epub"
+        except KeyError:
+            pass
+    if "META-INF/container.xml" in names:
+        return "epub"
     if any(name.startswith("word/") for name in names):
         return "docx"
     if any(name.startswith("xl/") for name in names):
@@ -206,5 +226,6 @@ def _suffix_for(kind: str, current: str) -> str:
         "docx": ".docx",
         "xlsx": ".xlsx",
         "pptx": ".pptx",
+        "epub": ".epub",
         "image": ".png",
     }.get(kind, current or ".bin")

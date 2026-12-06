@@ -9,7 +9,8 @@ from pathlib import Path
 from dungmark.chunk import chunk_markdown, to_jsonl
 from dungmark.convert import _BY_SUFFIX, convert_path
 from dungmark.errors import ConvertError
-from dungmark.tokens import estimate_tokens
+from dungmark.paths import ensure_allowed
+from dungmark.tokens import count_tokens
 
 _SKIP_DIRS = {".git", "__pycache__", ".venv", "node_modules", ".mypy_cache", ".pytest_cache"}
 
@@ -20,6 +21,7 @@ class BatchItem:
     status: str
     kind: str = ""
     tokens: int = 0
+    token_method: str = ""
     chars: int = 0
     output: str = ""
     error: str = ""
@@ -34,13 +36,19 @@ def convert_folder(
     pages: str = "",
     chunks: bool = False,
     chunk_size: int = 2000,
+    overlap: int = 0,
     limit: int = 200,
 ) -> tuple[list[BatchItem], str]:
     """Convert a directory. Unsupported files are skipped, not failed."""
+    root = ensure_allowed(root)
+    if output_dir is not None:
+        output_dir = ensure_allowed(output_dir, write=True)
     if not root.is_dir():
-        raise ConvertError(f"Not a folder: {root}")
+        raise ConvertError(f"Not a folder: {root}", code="not_a_folder")
     if limit < 1:
-        raise ConvertError("limit must be at least 1.")
+        raise ConvertError("limit must be at least 1.", code="invalid_argument")
+    if chunks:
+        chunk_markdown("", max_chars=chunk_size, overlap=overlap)
     items: list[BatchItem] = []
     for path in _files(root, recursive):
         if len(items) >= limit:
@@ -62,14 +70,16 @@ def convert_folder(
             dest.write_text(document.markdown, encoding="utf-8")
             output = str(dest)
             if chunks:
-                records = chunk_markdown(document.body, max_chars=chunk_size)
+                records = chunk_markdown(document.body, max_chars=chunk_size, overlap=overlap)
                 dest.with_suffix(".jsonl").write_text(to_jsonl(records), encoding="utf-8")
+        tokens, method = count_tokens(document.body)
         items.append(
             BatchItem(
                 path=str(path),
                 status="ok",
                 kind=document.kind,
-                tokens=estimate_tokens(document.body),
+                tokens=tokens,
+                token_method=method,
                 chars=len(document.body),
                 output=output,
             )
@@ -82,6 +92,9 @@ def summary(root: Path, items: list[BatchItem]) -> str:
     failed = [item for item in items if item.status == "failed"]
     skipped = [item for item in items if item.status == "skipped"]
     tokens = sum(item.tokens for item in converted)
+    estimate_total = sum(_estimate_chars(item.chars) for item in converted)
+    methods = {item.token_method for item in converted if item.token_method}
+    method = methods.pop() if len(methods) == 1 else ("mixed" if methods else "estimate")
     lines = [
         "# dungmark batch",
         "",
@@ -89,7 +102,9 @@ def summary(root: Path, items: list[BatchItem]) -> str:
         f"- converted: {len(converted)}",
         f"- failed: {len(failed)}",
         f"- skipped: {len(skipped)}",
-        f"- tokens_estimate: {tokens}",
+        f"- tokens_estimate: {estimate_total}",
+        f"- tokens: {tokens}",
+        f"- tokens_method: {method}",
         "",
         "## files",
         "",
@@ -106,6 +121,12 @@ def summary(root: Path, items: list[BatchItem]) -> str:
             lines.append(f"- {item.error}")
     lines.append("")
     return "\n".join(lines)
+
+
+def _estimate_chars(chars: int) -> int:
+    if chars <= 0:
+        return 0
+    return max(1, (chars + 3) // 4)
 
 
 def _files(root: Path, recursive: bool) -> list[Path]:

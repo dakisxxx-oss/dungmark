@@ -1,4 +1,9 @@
-"""HTML to Markdown with the standard library. Script and style are dropped."""
+"""HTML to Markdown with the standard library.
+
+Script, style, nav, footer, and aside are dropped. When a ``main`` element
+(or ``role=main``) exists, only that content is kept. Code blocks and tables
+stay.
+"""
 
 from __future__ import annotations
 
@@ -9,9 +14,11 @@ from pathlib import Path
 from dungmark.converters.text import read_text
 from dungmark.tables import markdown_table
 
-_SKIP = {"script", "style", "noscript", "svg", "template", "iframe", "head"}
+_SKIP = {"script", "style", "noscript", "svg", "template", "iframe", "head", "nav", "footer", "aside"}
+_SKIP_ROLES = {"navigation", "contentinfo", "complementary"}
 _VOID = {"br", "img", "hr", "meta", "link", "input", "source", "wbr", "col", "area", "base", "embed"}
 _BR = "\u2028"
+_LANG = re.compile(r"(?:^|\s)(?:language-|lang-)([A-Za-z0-9_+#.-]+)")
 
 
 class _Node:
@@ -29,13 +36,15 @@ class _Builder(HTMLParser):
         self.skip = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        tag = tag.lower()
+        tag = _local(tag)
         if self.skip:
-            if tag in _SKIP:
+            if tag not in _VOID:
                 self.skip += 1
             return
-        if tag in _SKIP:
-            self.skip = 1
+        attr_map = {key.lower(): (value or "") for key, value in attrs}
+        if tag in _SKIP or _skip_role(attr_map.get("role", "")):
+            if tag not in _VOID:
+                self.skip = 1
             return
         node = _Node(tag, attrs)
         self.stack[-1].children.append(node)
@@ -43,11 +52,12 @@ class _Builder(HTMLParser):
             self.stack.append(node)
 
     def handle_endtag(self, tag: str) -> None:
-        tag = tag.lower()
-        if tag in _SKIP and self.skip:
-            self.skip -= 1
+        tag = _local(tag)
+        if self.skip:
+            if tag not in _VOID:
+                self.skip -= 1
             return
-        if self.skip or tag in _VOID:
+        if tag in _VOID:
             return
         for index in range(len(self.stack) - 1, 0, -1):
             if self.stack[index].tag == tag:
@@ -61,11 +71,41 @@ class _Builder(HTMLParser):
 
 
 def convert_html(path: Path) -> tuple[str, list[str]]:
+    return html_to_markdown(read_text(path)), []
+
+
+def html_to_markdown(raw: str) -> str:
     parser = _Builder()
-    parser.feed(read_text(path))
+    parser.feed(raw)
     parser.close()
-    body = _blocks(parser.root).strip()
-    return body, []
+    mains = _main_nodes(parser.root)
+    if mains:
+        parts = [_blocks(node).strip() for node in mains]
+        return "\n\n".join(part for part in parts if part).strip()
+    return _blocks(parser.root).strip()
+
+
+def _local(tag: str) -> str:
+    return tag.lower().rsplit(":", 1)[-1]
+
+
+def _skip_role(role: str) -> bool:
+    return any(token in _SKIP_ROLES for token in role.lower().split())
+
+
+def _main_nodes(root: _Node) -> list[_Node]:
+    found: list[_Node] = []
+
+    def walk(node: _Node) -> None:
+        if node.tag == "main" or node.attrs.get("role", "").lower() == "main":
+            found.append(node)
+            return
+        for child in node.children:
+            if isinstance(child, _Node):
+                walk(child)
+
+    walk(root)
+    return found
 
 
 def _blocks(node: _Node) -> str:
@@ -78,7 +118,11 @@ def _blocks(node: _Node) -> str:
         return _inline(node.children)
     if tag == "pre":
         code = _raw(node).strip("\n")
-        return f"```\n{code}\n```" if code else ""
+        if not code:
+            return ""
+        lang = _code_lang(node)
+        fence = f"```{lang}" if lang else "```"
+        return f"{fence}\n{code}\n```"
     if tag == "blockquote":
         inner = _blocks_of(node).strip()
         if not inner:
@@ -188,7 +232,7 @@ def _inline_node(node: _Node) -> str:
         if src:
             return f"![{alt}]({src})"
         return f"![{alt}]" if alt else ""
-    if tag in {"ul", "ol", "table", "pre", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "p", "div"}:
+    if tag in {"ul", "ol", "table", "pre", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "main"}:
         return _blocks(node)
     return _inline(node.children)
 
@@ -205,3 +249,15 @@ def _raw(node: _Node) -> str:
 
     walk(node)
     return "".join(parts)
+
+
+def _code_lang(node: _Node) -> str:
+    candidates = [node]
+    for child in node.children:
+        if isinstance(child, _Node) and child.tag == "code":
+            candidates.append(child)
+    for candidate in candidates:
+        match = _LANG.search(candidate.attrs.get("class", ""))
+        if match and "`" not in match.group(1) and "\n" not in match.group(1):
+            return match.group(1)
+    return ""

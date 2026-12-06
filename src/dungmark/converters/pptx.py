@@ -13,7 +13,10 @@ def convert_pptx(path: Path, pages: PageRange | None) -> tuple[str, list[str]]:
     try:
         from pptx import Presentation
     except ImportError as exc:
-        raise ConvertError("Office support is optional. Install it with: pip install 'dungmark[office]'") from exc
+        raise ConvertError(
+            "Office support is optional. Install it with: pip install 'dungmark[office]'",
+            code="missing_extra",
+        ) from exc
     try:
         presentation = Presentation(str(path))
     except Exception as exc:

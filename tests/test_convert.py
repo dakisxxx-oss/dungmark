@@ -179,7 +179,13 @@ def test_jpeg_size_from_sof_marker() -> None:
     assert info["height"] == 3
 
 
-def test_image_metadata_without_ocr(tmp_path: Path) -> None:
+def test_image_metadata_without_ocr(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from dungmark.ocr import OcrUnavailable
+
+    def unavailable(_data: bytes) -> tuple[str, str]:
+        raise OcrUnavailable("No OCR engine is available. Install it with: pip install 'dungmark[ocr]'.")
+
+    monkeypatch.setattr("dungmark.converters.image.recognize", unavailable)
     path = tmp_path / "dot.png"
     path.write_bytes(_png(width=2, height=1))
     result = convert_path(path)
@@ -187,7 +193,8 @@ def test_image_metadata_without_ocr(tmp_path: Path) -> None:
     assert "- format: png" in result.body
     assert "- width: 2" in result.body
     assert "- height: 1" in result.body
-    assert "OCR is not part of dungmark 0.1" in result.body
+    assert "dungmark[ocr]" in result.body
+    assert "OCR is not part of dungmark 0.1" not in result.body
 
 
 def test_max_chars_stays_inside_the_budget(tmp_path: Path) -> None:

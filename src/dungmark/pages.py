@@ -38,15 +38,21 @@ def parse_pages(spec: str) -> PageRange | None:
                 start = int(left) if left.strip() else 1
                 end = int(right) if right.strip() else None
             except ValueError as exc:
-                raise ConvertError(f"Invalid page range {spec!r}. Use 1-3,5 or 2-.") from exc
+                raise ConvertError(
+                    f"Invalid page range {spec!r}. Use 1-3,5 or 2-.",
+                    code="invalid_argument",
+                ) from exc
         else:
             try:
                 start = end = int(piece)
             except ValueError as exc:
-                raise ConvertError(f"Invalid page range {spec!r}. Use 1-3,5 or 2-.") from exc
+                raise ConvertError(
+                    f"Invalid page range {spec!r}. Use 1-3,5 or 2-.",
+                    code="invalid_argument",
+                ) from exc
         if start < 1 or (end is not None and end < start):
-            raise ConvertError(f"Invalid page range {spec!r}. Pages start at 1.")
+            raise ConvertError(f"Invalid page range {spec!r}. Pages start at 1.", code="invalid_argument")
         intervals.append((start, end))
     if not intervals:
-        raise ConvertError(f"Invalid page range {spec!r}. Use 1-3,5 or 2-.")
+        raise ConvertError(f"Invalid page range {spec!r}. Use 1-3,5 or 2-.", code="invalid_argument")
     return PageRange(tuple(intervals))

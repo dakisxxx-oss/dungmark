@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 
+import pytest
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.server.mcpserver.exceptions import ToolError
 
 from dungmark.mcp_server import build_mcp
 
@@ -19,8 +22,38 @@ def test_tools_are_registered() -> None:
     assert {tool.name for tool in tools} == EXPECTED
     described = {tool.name: (tool.description or "") for tool in tools}
     assert "tokens_estimate" in described["convert_file"]
+    assert "DUNGMARK_ROOTS" in described["convert_file"]
+    assert "EPUB" in described["convert_file"]
     assert "JSONL" in described["chunk_markdown"]
+    assert "overlap" in described["chunk_markdown"]
     assert "private" in described["convert_url"].lower()
+    file_tool = next(tool for tool in tools if tool.name == "convert_file")
+    schema = file_tool.input_schema
+    assert schema["properties"]["path"]["description"]
+    assert "overlap" in schema["properties"]
+    assert schema["properties"]["max_chars"]["minimum"] == 0
+    chunk_tool = next(tool for tool in tools if tool.name == "chunk_markdown")
+    assert "tokens_method" in (chunk_tool.description or "")
+
+
+def test_tool_error_is_json(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    secret = tmp_path / "secret.txt"
+    secret.write_text("nope", encoding="utf-8")
+    monkeypatch.setenv("DUNGMARK_ROOTS", str(allowed))
+    with pytest.raises(ToolError) as exc:
+        asyncio.run(build_mcp().call_tool("convert_file", {"path": str(secret)}))
+    payload = json.loads(str(exc.value)[str(exc.value).index("{") :])
+    assert payload["error"] == "path_forbidden"
+    assert "DUNGMARK_ROOTS" in payload["message"]
+
+
+def test_tool_rejects_bad_overlap() -> None:
+    with pytest.raises(ToolError) as exc:
+        asyncio.run(build_mcp().call_tool("chunk_markdown", {"markdown": "hello", "max_chars": 200, "overlap": 200}))
+    payload = json.loads(str(exc.value)[str(exc.value).index("{") :])
+    assert payload["error"] == "invalid_argument"
 
 
 def test_stdio_server_lists_tools_and_converts(tmp_path: Path) -> None:
