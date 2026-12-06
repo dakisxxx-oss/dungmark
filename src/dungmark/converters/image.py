@@ -1,10 +1,11 @@
-"""Image metadata. No OCR in v0.1."""
+"""Image metadata, plus OCR text when an engine is installed."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 from dungmark.errors import ConvertError
+from dungmark.ocr import OcrUnavailable, recognize
 
 _FORMATS = {
     ".png": "png",
@@ -22,7 +23,7 @@ def convert_image(path: Path) -> tuple[str, list[str]]:
     try:
         data = path.read_bytes()
     except OSError as exc:
-        raise ConvertError(f"Could not read {path}: {exc.strerror}") from exc
+        raise ConvertError(f"Could not read {path}: {exc.strerror}", code="convert_failed") from exc
     info = _inspect(data, path.suffix.lower())
     lines = ["# Image", ""]
     lines.append(f"- format: {info['format']}")
@@ -30,9 +31,17 @@ def convert_image(path: Path) -> tuple[str, list[str]]:
     if info.get("width") and info.get("height"):
         lines.append(f"- width: {info['width']}")
         lines.append(f"- height: {info['height']}")
-    lines.append("")
-    lines.append("OCR is not part of dungmark 0.1. This result is metadata only.")
-    return "\n".join(lines), []
+    try:
+        text, engine = recognize(data)
+    except OcrUnavailable as exc:
+        lines.append("")
+        lines.append(str(exc))
+        return "\n".join(lines), [str(exc)]
+    if text.strip():
+        lines.extend(["", "## Text", "", text.strip(), "", f"OCR engine: {engine}"])
+        return "\n".join(lines), []
+    lines.extend(["", "OCR ran and found no text."])
+    return "\n".join(lines), ["OCR ran and found no text."]
 
 
 def _inspect(data: bytes, suffix: str) -> dict[str, object]:
@@ -51,7 +60,7 @@ def _inspect(data: bytes, suffix: str) -> dict[str, object]:
     if data.startswith(b"\xff\xd8"):
         width, height = _jpeg_size(data)
         return {"format": "jpeg", "width": width, "height": height}
-    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+    if data.startswith(b"RIFF") and len(data) >= 12 and data[8:12] == b"WEBP":
         width, height = _webp_size(data)
         return {"format": "webp", "width": width, "height": height}
     return {"format": _FORMATS.get(suffix, suffix.lstrip(".") or "unknown"), "width": None, "height": None}

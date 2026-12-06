@@ -5,20 +5,36 @@ from __future__ import annotations
 import json
 import re
 
-from dungmark.tokens import estimate_tokens
+from dungmark.errors import ConvertError
+from dungmark.tokens import count_tokens
 
 _HEADING = re.compile(r"^(#{1,6})[ \t]+\S", re.MULTILINE)
 
 
-def chunk_markdown(text: str, *, max_chars: int = 2000, by_heading: bool = True) -> list[dict[str, object]]:
+def chunk_markdown(
+    text: str,
+    *,
+    max_chars: int = 2000,
+    by_heading: bool = True,
+    overlap: int = 0,
+) -> list[dict[str, object]]:
     """Split ``text`` into retrieval chunks.
 
     ``max_chars`` is a character budget for each chunk, not a token budget.
-    With ``by_heading``, each ATX heading starts a section and is repeated on
-    later pieces of that section so a chunk still names its heading.
+    Values under 200 are raised to 200. ``overlap`` is the number of characters
+    copied from the end of one chunk onto the start of the next. It must be
+    smaller than the chunk size. Overlap 0 keeps the previous splitter, which
+    repeats an ATX heading on later pieces of that section.
     """
     if max_chars < 200:
         max_chars = 200
+    if overlap < 0:
+        raise ConvertError("overlap must be zero or greater.", code="invalid_argument")
+    if overlap >= max_chars:
+        raise ConvertError(
+            f"overlap ({overlap}) must be smaller than the chunk size ({max_chars}).",
+            code="invalid_argument",
+        )
     body = text.replace("\r\n", "\n").replace("\r", "\n").strip()
     if not body:
         return []
@@ -31,8 +47,30 @@ def chunk_markdown(text: str, *, max_chars: int = 2000, by_heading: bool = True)
         if len(block) <= max_chars:
             pieces.append(block)
             continue
-        pieces.extend(_split_large(block, max_chars, heading))
+        if overlap:
+            pieces.extend(_window(block, max_chars, overlap))
+        else:
+            pieces.extend(_split_large(block, max_chars, heading))
     return [_record(index, piece) for index, piece in enumerate(pieces)]
+
+
+def _window(text: str, max_chars: int, overlap: int) -> list[str]:
+    """Slices of at most ``max_chars`` that share ``overlap`` characters."""
+    chunks: list[str] = []
+    start = 0
+    length = len(text)
+    while start < length:
+        end = min(length, start + max_chars)
+        piece = text[start:end]
+        if piece:
+            chunks.append(piece)
+        if end >= length:
+            break
+        nxt = end - overlap
+        if nxt <= start:
+            nxt = start + 1
+        start = nxt
+    return chunks
 
 
 def to_jsonl(chunks: list[dict[str, object]]) -> str:
@@ -123,10 +161,12 @@ def _record(index: int, text: str) -> dict[str, object]:
     first = text.split("\n", 1)[0].strip()
     if first.startswith("#"):
         heading = first.lstrip("#").strip()
+    tokens, method = count_tokens(text)
     return {
         "index": index,
         "heading": heading,
         "text": text,
         "chars": len(text),
-        "tokens": estimate_tokens(text),
+        "tokens": tokens,
+        "tokens_method": method,
     }
