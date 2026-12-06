@@ -16,16 +16,16 @@ def test_version_readme_and_server_json() -> None:
     from dungmark.version import __version__
 
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["project"]["version"] == "0.2.0"
-    assert __version__ == "0.2.0"
+    assert pyproject["project"]["version"] == "0.2.1"
+    assert __version__ == "0.2.1"
     server = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))
     assert server["name"] == "io.github.dakisxxx-oss/dungmark"
-    assert server["version"] == "0.2.0"
+    assert server["version"] == "0.2.1"
     assert len(server["description"]) <= 100
     package = server["packages"][0]
     assert package["registryType"] == "pypi"
     assert package["identifier"] == "dungmark"
-    assert package["version"] == "0.2.0"
+    assert package["version"] == "0.2.1"
     assert package["transport"]["type"] == "stdio"
     assert package["packageArguments"][0]["value"] == "mcp"
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
