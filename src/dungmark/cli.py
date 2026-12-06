@@ -26,7 +26,12 @@ def main(argv: list[str] | None = None) -> int:
     convert_cmd.add_argument("target", help="Path or http(s) URL")
     convert_cmd.add_argument("-o", "--output", help="Markdown file, or a directory when the target is a folder")
     convert_cmd.add_argument("--chunks", action="store_true", help="Also write JSONL chunks for retrieval")
-    convert_cmd.add_argument("--chunk-size", type=int, default=2000, help="Max characters per chunk (default 2000)")
+    convert_cmd.add_argument(
+        "--chunk-size",
+        type=int,
+        default=2000,
+        help="Max characters per chunk (default 2000, values under 200 are raised to 200)",
+    )
     convert_cmd.add_argument(
         "--no-by-heading",
         action="store_true",
