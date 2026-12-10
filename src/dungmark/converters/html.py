@@ -132,6 +132,10 @@ def _blocks(node: _Node) -> str:
         return _list(node, ordered=tag == "ol")
     if tag == "table":
         return markdown_table(_table_rows(node))
+    if tag == "figure":
+        return _figure(node)
+    if tag == "img":
+        return _image(node)
     if tag == "hr":
         return "---"
     if tag == "li":
@@ -172,25 +176,105 @@ def _list(node: _Node, *, ordered: bool) -> str:
 
 
 def _table_rows(node: _Node) -> list[list[str]]:
+    trs = _table_trs(node)
+    pending: dict[int, tuple[str, int]] = {}
     rows: list[list[str]] = []
+    for tr in trs:
+        cells = [cell for cell in tr.children if isinstance(cell, _Node) and cell.tag in {"td", "th"}]
+        row: list[str] = []
+        column = 0
+        index = 0
+        guard = 0
+        while index < len(cells) or any(key >= column for key in pending):
+            guard += 1
+            if guard > 500:
+                break
+            if column in pending:
+                text, left = pending.pop(column)
+                row.append(text)
+                if left > 1:
+                    pending[column] = (text, left - 1)
+                column += 1
+                continue
+            if index >= len(cells):
+                if any(key > column for key in pending):
+                    row.append("")
+                    column += 1
+                    continue
+                break
+            cell = cells[index]
+            index += 1
+            text = _inline(cell.children)
+            colspan = _span_attr(cell, "colspan", 20)
+            rowspan = _span_attr(cell, "rowspan", 50)
+            for _ in range(colspan):
+                row.append(text)
+                if rowspan > 1:
+                    pending[column] = (text, rowspan - 1)
+                column += 1
+        if any(cell.strip() for cell in row):
+            rows.append(row)
+    return rows
+
+
+def _table_trs(node: _Node) -> list[_Node]:
+    rows: list[_Node] = []
 
     def walk(current: _Node) -> None:
         for child in current.children:
             if not isinstance(child, _Node):
                 continue
             if child.tag == "tr":
-                cells = [
-                    _inline(cell.children)
-                    for cell in child.children
-                    if isinstance(cell, _Node) and cell.tag in {"td", "th"}
-                ]
-                if cells:
-                    rows.append(cells)
-            else:
+                rows.append(child)
+            elif child.tag != "table":
                 walk(child)
 
     walk(node)
     return rows
+
+
+def _span_attr(node: _Node, name: str, cap: int) -> int:
+    raw = node.attrs.get(name, "").strip()
+    if not raw:
+        return 1
+    try:
+        value = int(raw)
+    except ValueError:
+        return 1
+    return min(max(value, 1), cap)
+
+
+def _figure(node: _Node) -> str:
+    parts: list[str] = []
+    for child in node.children:
+        if isinstance(child, str):
+            text = _inline([child])
+            if text:
+                parts.append(text)
+            continue
+        if child.tag == "figcaption":
+            text = _inline(child.children)
+            if text:
+                parts.append("*" + text.replace("*", "\\*") + "*")
+            continue
+        if child.tag == "img":
+            rendered = _image(child)
+            if rendered:
+                parts.append(rendered)
+            continue
+        rendered = _blocks(child).strip()
+        if rendered:
+            parts.append(rendered)
+    return "\n\n".join(parts)
+
+
+def _image(node: _Node) -> str:
+    alt = node.attrs.get("alt", "").strip() or node.attrs.get("title", "").strip()
+    src = node.attrs.get("src", "").strip()
+    alt = alt.replace("\n", " ").replace("[", "\\[").replace("]", "\\]")
+    if src:
+        return f"![{alt}]({src})"
+    return alt
 
 
 def _inline(children: list[_Node | str]) -> str:

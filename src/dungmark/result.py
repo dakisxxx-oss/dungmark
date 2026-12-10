@@ -17,6 +17,7 @@ class Document:
     body: str
     warnings: list[str] = field(default_factory=list)
     truncated: bool = False
+    title: str = ""
 
     @property
     def markdown(self) -> str:
@@ -24,12 +25,18 @@ class Document:
         lines = [
             "---",
             f"source: {_yaml(self.source)}",
-            f"kind: {self.kind}",
-            f"chars: {len(self.body)}",
-            f"tokens_estimate: {estimate_tokens(self.body)}",
-            f"tokens: {tokens}",
-            f"tokens_method: {method}",
         ]
+        if self.title:
+            lines.append(f"title: {_yaml(self.title)}")
+        lines.extend(
+            [
+                f"kind: {self.kind}",
+                f"chars: {len(self.body)}",
+                f"tokens_estimate: {estimate_tokens(self.body)}",
+                f"tokens: {tokens}",
+                f"tokens_method: {method}",
+            ]
+        )
         if self.truncated:
             lines.append("truncated: true")
         if self.warnings:

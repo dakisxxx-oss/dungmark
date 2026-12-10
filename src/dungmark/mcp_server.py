@@ -1,4 +1,4 @@
-"""MCP stdio server. Four tools: convert_file, convert_url, convert_folder, chunk_markdown."""
+"""MCP stdio server. Tools: convert_file, convert_url, convert_folder, convert_archive, chunk_markdown."""
 
 from __future__ import annotations
 
@@ -25,9 +25,10 @@ INSTRUCTIONS = (
     "dungmark converts local files and public http(s) URLs into Markdown for language models. "
     "Formats: PDF (text layer, ## Page N; empty pages are OCR'd when an OCR engine is installed), "
     "DOCX (headings, lists, tables, hyperlinks), XLSX (cached cell values, formula text when no cache), "
-    "PPTX, EPUB (spine HTML), HTML (main content, code blocks, tables; nav, footer, and aside dropped), "
-    "CSV, TSV, JSON, text, Markdown, and images (metadata plus OCR text when an engine is installed). "
-    "Use convert_file, convert_url, convert_folder, and chunk_markdown. "
+    "PPTX, ODT, RTF, EPUB (spine HTML), HTML (main content, figures, code blocks, tables; nav, footer, and aside dropped), "
+    "CSV, TSV, JSON, text, Markdown, email (.eml and Outlook .msg), zip archives of those files, "
+    "and images (metadata plus OCR text when an engine is installed). "
+    "Use convert_file, convert_url, convert_folder, convert_archive, and chunk_markdown. "
     f"Files and downloads are refused above {DEFAULT_MAX_BYTES} bytes "
     f"unless DUNGMARK_MAX_BYTES sets a lower or higher cap up to {HARD_MAX_BYTES}. "
     "When DUNGMARK_ROOTS is set (path separator between directories), reads and folder output "
@@ -35,6 +36,7 @@ INSTRUCTIONS = (
     "tokens_estimate is about 4 characters per token. tokens uses tiktoken cl100k_base when the "
     "tokens extra is installed and the encoding loads; tokens_method is tiktoken or estimate. "
     "Chunk overlap copies characters from one chunk to the next and must be smaller than the chunk size. "
+    "Chunks include a page field when the markdown has Page N or Slide N headings. "
     "Tool failures include a JSON object with error and message. "
     "Private and loopback URLs are refused unless allow_private is true."
 )
@@ -52,7 +54,8 @@ def build_mcp() -> MCPServer:
         title="Convert a file to Markdown",
         description=(
             "Convert one local file to Markdown. "
-            "Supports PDF, DOCX, XLSX, PPTX, EPUB, HTML, CSV, TSV, JSON, text, Markdown, "
+            "Supports PDF, DOCX, XLSX, PPTX, ODT, RTF, EPUB, HTML, CSV, TSV, JSON, text, Markdown, "
+            "email (.eml, .msg), a .zip of those files, "
             "and PNG, JPEG, GIF, WEBP, BMP, TIFF. "
             "PDF pages with an empty text layer are OCR'd when an OCR engine is installed; "
             "otherwise the result warns that OCR is unavailable. "
@@ -65,7 +68,9 @@ def build_mcp() -> MCPServer:
             "If DUNGMARK_ROOTS is set, the path must resolve inside one of those directories. "
             "pages is a 1-based range such as 1-3,5 for PDF pages, PPTX slides, or XLSX sheets. "
             "max_chars 0 means no cut. chunks=true returns JSON with the markdown and the chunk list. "
-            "The front matter includes tokens_estimate and tokens_method (tiktoken or estimate)."
+            "The front matter includes tokens_estimate and tokens_method (tiktoken or estimate). "
+            "Email and ODT add title when the file has one. "
+            "A .zip returns the batch summary, not one document per member."
         ),
         annotations=_READ,
         structured_output=False,
@@ -103,12 +108,24 @@ def build_mcp() -> MCPServer:
                 description="Characters copied onto the next chunk. Must be smaller than chunk_size. 0 disables overlap.",
             ),
         ] = 0,
+        by_page: Annotated[
+            bool,
+            Field(description="When chunks is true, split on Page, Slide, and Sheet headings instead of every heading."),
+        ] = False,
     ) -> str:
         try:
             document = convert_path(Path(path).expanduser(), max_chars=max_chars, pages=pages)
             if not chunks:
                 return document.markdown
-            return _with_chunks(document.markdown, document.body, document.kind, document.source, chunk_size, overlap)
+            return _with_chunks(
+                document.markdown,
+                document.body,
+                document.kind,
+                document.source,
+                chunk_size,
+                overlap,
+                by_page=by_page,
+            )
         except ConvertError as exc:
             raise _tool_error(exc) from exc
 
@@ -151,6 +168,10 @@ def build_mcp() -> MCPServer:
             bool,
             Field(description="Allow URLs that resolve to loopback, link-local, or private addresses."),
         ] = False,
+        by_page: Annotated[
+            bool,
+            Field(description="When chunks is true, split on Page, Slide, and Sheet headings instead of every heading."),
+        ] = False,
     ) -> str:
         try:
             document = convert_remote(
@@ -161,7 +182,15 @@ def build_mcp() -> MCPServer:
             )
             if not chunks:
                 return document.markdown
-            return _with_chunks(document.markdown, document.body, document.kind, document.source, chunk_size, overlap)
+            return _with_chunks(
+                document.markdown,
+                document.body,
+                document.kind,
+                document.source,
+                chunk_size,
+                overlap,
+                by_page=by_page,
+            )
         except ConvertError as exc:
             raise _tool_error(exc) from exc
 
@@ -204,12 +233,54 @@ def build_mcp() -> MCPServer:
         return text
 
     @mcp.tool(
+        name="convert_archive",
+        title="Convert a zip archive to Markdown",
+        description=(
+            "Convert the supported files inside a .zip. Returns a short summary with a token count "
+            "per file, not every document. Set output_dir to write one .md per file. "
+            "A zip that is really a DOCX, XLSX, PPTX, ODT, or EPUB is converted as that one document "
+            "when you use convert_file; this tool is for a zip of separate files. "
+            "Members that would extract outside the archive are refused. Symlinks and encrypted members "
+            "are listed as failures. The uncompressed total cannot exceed 100 MiB, and each file still "
+            f"has the {DEFAULT_MAX_BYTES}-byte cap. "
+            "The zip path and output_dir must stay inside DUNGMARK_ROOTS when that variable is set."
+        ),
+        annotations=_WRITE,
+        structured_output=False,
+    )
+    def convert_archive_tool(
+        path: Annotated[str, Field(description="Path to a .zip of documents. Honors DUNGMARK_ROOTS.")],
+        output_dir: Annotated[
+            str,
+            Field(description="Directory for .md files. Empty returns a summary only. Must stay inside DUNGMARK_ROOTS."),
+        ] = "",
+        max_chars: Annotated[int, Field(ge=0, description="Maximum characters of each Markdown body. 0 means no limit.")] = 0,
+        pages: Annotated[str, Field(description="Page, slide, or sheet range applied to every file in the zip.")] = "",
+        limit: Annotated[int, Field(ge=1, le=10_000, description="Maximum files to extract. Default 200.")] = 200,
+    ) -> str:
+        from dungmark.archive import convert_zip
+
+        try:
+            _items, text = convert_zip(
+                Path(path).expanduser(),
+                output_dir=Path(output_dir).expanduser() if output_dir else None,
+                max_chars=max_chars,
+                pages=pages,
+                limit=limit,
+            )
+        except ConvertError as exc:
+            raise _tool_error(exc) from exc
+        return text
+
+    @mcp.tool(
         name="chunk_markdown",
         title="Chunk Markdown for retrieval",
         description=(
             "Split Markdown into JSONL retrieval chunks, one JSON object per line "
-            "(index, heading, text, chars, tokens, tokens_method). "
+            "(index, heading, page, text, chars, tokens, tokens_method). "
+            "page is the Page N or Slide N heading in force for that chunk, or null. "
             "By default chunks follow ATX headings and then a character size. "
+            "by_page splits only on Page, Slide, and Sheet headings so a subsection stays with its page. "
             "max_chars is at least 200. overlap copies that many characters from the end of "
             "one chunk to the start of the next and must be smaller than max_chars. "
             "tokens uses tiktoken cl100k_base when that package is installed; otherwise it is the "
@@ -229,9 +300,21 @@ def build_mcp() -> MCPServer:
             int,
             Field(ge=0, le=200_000, description="Characters shared with the next chunk. 0 disables overlap."),
         ] = 0,
+        by_page: Annotated[
+            bool,
+            Field(
+                description="Split only on Page, Slide, and Sheet headings. Subsections stay in the page chunk."
+            ),
+        ] = False,
     ) -> str:
         try:
-            chunks = split_markdown(markdown, max_chars=max_chars, by_heading=by_heading, overlap=overlap)
+            chunks = split_markdown(
+                markdown,
+                max_chars=max_chars,
+                by_heading=by_heading,
+                overlap=overlap,
+                by_page=by_page,
+            )
         except ConvertError as exc:
             raise _tool_error(exc) from exc
         return to_jsonl(chunks)
@@ -256,8 +339,10 @@ def _with_chunks(
     source: str,
     chunk_size: int,
     overlap: int,
+    *,
+    by_page: bool = False,
 ) -> str:
-    chunks = split_markdown(body, max_chars=chunk_size, overlap=overlap)
+    chunks = split_markdown(body, max_chars=chunk_size, overlap=overlap, by_page=by_page)
     tokens, method = count_tokens(body)
     payload = {
         "source": source,

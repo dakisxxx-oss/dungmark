@@ -6,6 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from dungmark.archive import convert_zip, is_batch_zip
 from dungmark.batch import convert_folder
 from dungmark.chunk import chunk_markdown, to_jsonl
 from dungmark.convert import convert
@@ -36,6 +37,11 @@ def main(argv: list[str] | None = None) -> int:
         "--no-by-heading",
         action="store_true",
         help="Chunk by size only, ignoring headings",
+    )
+    convert_cmd.add_argument(
+        "--by-page",
+        action="store_true",
+        help="Chunk on Page, Slide, and Sheet headings so a subsection stays with its page",
     )
     convert_cmd.add_argument(
         "--overlap",
@@ -82,11 +88,13 @@ def _convert(args: argparse.Namespace) -> int:
         _emit(document.markdown, document.body, args, source=target)
         return 0
     path = Path(target)
-    if path.is_dir():
+    batch_zip = path.is_file() and is_batch_zip(path)
+    if path.is_dir() or batch_zip:
         output = Path(args.output) if args.output else None
         if output is not None and output.exists() and not output.is_dir():
-            raise ConvertError(f"-o must be a directory when converting a folder, not {output}")
-        _items, text = convert_folder(
+            raise ConvertError(f"-o must be a directory when converting a folder or zip, not {output}")
+        converter = convert_zip if batch_zip else convert_folder
+        _items, text = converter(
             path,
             output_dir=output,
             recursive=not args.no_recursive,
@@ -95,6 +103,7 @@ def _convert(args: argparse.Namespace) -> int:
             chunks=args.chunks,
             chunk_size=args.chunk_size,
             overlap=args.overlap,
+            by_page=args.by_page,
             limit=args.limit,
         )
         print(text, end="")
@@ -111,6 +120,7 @@ def _emit(markdown: str, body: str, args: argparse.Namespace, *, source: str) ->
             max_chars=args.chunk_size,
             by_heading=not args.no_by_heading,
             overlap=args.overlap,
+            by_page=args.by_page,
         )
         if args.chunks
         else []

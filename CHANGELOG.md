@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+- ODT text documents. Headings, paragraphs, lists, links, and tables come from `content.xml`. `dc:title` is the front-matter `title`. No new dependency.
+- RTF. Paragraphs, outline headings, bold, italic, `\'hh` and `\u` escapes, a `\cell` / `\row` table, and the info title. Pictures and font tables are skipped.
+- Email. `.eml` uses the standard library. Outlook `.msg` reads Unicode property streams from the compound file (subject, sender, recipients, plain or HTML body, attachment names). Attachment bytes are not dumped. The subject is the front-matter `title`.
+- Zip archives. `dungmark convert inbox.zip -o out` and the MCP tool `convert_archive` convert the members. A member that escapes the archive is refused. Symlinks and encrypted members fail that member. A zip that is a DOCX, XLSX, PPTX, ODT, or EPUB stays one document. Uncompressed contents stop at 100 MiB.
+- HTML figures. A block image keeps `alt` or `title`. `figcaption` is italic text under the image. Table `colspan` and `rowspan` repeat the cell. CSV quoted newlines stay in one cell.
+- Chunks record `page` from `Page N` and `Slide N` headings and carry it onto the following chunks. `--by-page` and `by_page` split only on those headings and on `Sheet:` headings.
+- A published GitHub release or `v*` tag publishes to PyPI with trusted publishing (`id-token: write`, no token). The release then publishes `server.json` with `mcp-publisher login github-oidc`. The tag workflow still only builds and runs `twine check`.
+
 ## 0.2.0
 
 - EPUB via the standard-library zip reader and the HTML converter. Spine documents are converted in order. Paths that leave the archive are skipped. DRM is not supported.

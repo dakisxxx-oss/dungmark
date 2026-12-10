@@ -14,7 +14,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from dungmark.mcp_server import build_mcp
 
-EXPECTED = {"convert_file", "convert_url", "convert_folder", "chunk_markdown"}
+EXPECTED = {"convert_file", "convert_url", "convert_folder", "convert_archive", "chunk_markdown"}
 
 
 def test_tools_are_registered() -> None:

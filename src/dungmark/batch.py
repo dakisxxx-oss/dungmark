@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dungmark.chunk import chunk_markdown, to_jsonl
-from dungmark.convert import _BY_SUFFIX, convert_path
+from dungmark.convert import _BY_SUFFIX, _convert_resolved, convert_path
 from dungmark.errors import ConvertError
 from dungmark.paths import ensure_allowed
 from dungmark.tokens import count_tokens
@@ -37,10 +37,20 @@ def convert_folder(
     chunks: bool = False,
     chunk_size: int = 2000,
     overlap: int = 0,
+    by_page: bool = False,
     limit: int = 200,
+    trusted_root: bool = False,
+    label: str = "",
 ) -> tuple[list[BatchItem], str]:
-    """Convert a directory. Unsupported files are skipped, not failed."""
-    root = ensure_allowed(root)
+    """Convert a directory. Unsupported files are skipped, not failed.
+
+    ``trusted_root`` is for a temp tree extracted from a zip the caller already
+    checked. Output paths are still confined to ``DUNGMARK_ROOTS``.
+    """
+    if trusted_root:
+        root = root.resolve()
+    else:
+        root = ensure_allowed(root)
     if output_dir is not None:
         output_dir = ensure_allowed(output_dir, write=True)
     if not root.is_dir():
@@ -48,7 +58,7 @@ def convert_folder(
     if limit < 1:
         raise ConvertError("limit must be at least 1.", code="invalid_argument")
     if chunks:
-        chunk_markdown("", max_chars=chunk_size, overlap=overlap)
+        chunk_markdown("", max_chars=chunk_size, overlap=overlap, by_page=by_page)
     items: list[BatchItem] = []
     for path in _files(root, recursive):
         if len(items) >= limit:
@@ -59,7 +69,10 @@ def convert_folder(
             items.append(BatchItem(path=str(path), status="skipped"))
             continue
         try:
-            document = convert_path(path, max_chars=max_chars, pages=pages)
+            if trusted_root:
+                document = _convert_resolved(path, source=str(path), max_chars=max_chars, pages=pages)
+            else:
+                document = convert_path(path, max_chars=max_chars, pages=pages)
         except ConvertError as exc:
             items.append(BatchItem(path=str(path), status="failed", error=str(exc)))
             continue
@@ -70,7 +83,12 @@ def convert_folder(
             dest.write_text(document.markdown, encoding="utf-8")
             output = str(dest)
             if chunks:
-                records = chunk_markdown(document.body, max_chars=chunk_size, overlap=overlap)
+                records = chunk_markdown(
+                    document.body,
+                    max_chars=chunk_size,
+                    overlap=overlap,
+                    by_page=by_page,
+                )
                 dest.with_suffix(".jsonl").write_text(to_jsonl(records), encoding="utf-8")
         tokens, method = count_tokens(document.body)
         items.append(
@@ -84,7 +102,8 @@ def convert_folder(
                 output=output,
             )
         )
-    return items, summary(root, items)
+    shown = Path(label) if label else root
+    return items, summary(shown, items)
 
 
 def summary(root: Path, items: list[BatchItem]) -> str:

@@ -9,6 +9,8 @@ from dungmark.errors import ConvertError
 from dungmark.tokens import count_tokens
 
 _HEADING = re.compile(r"^(#{1,6})[ \t]+\S", re.MULTILINE)
+_PAGE = re.compile(r"^#{1,6}[ \t]+(?:Page|Slide)[ \t]+(\d+)\s*$", re.IGNORECASE)
+_SHEET = re.compile(r"^#{1,6}[ \t]+Sheet:[ \t]+\S", re.IGNORECASE)
 
 
 def chunk_markdown(
@@ -17,6 +19,7 @@ def chunk_markdown(
     max_chars: int = 2000,
     by_heading: bool = True,
     overlap: int = 0,
+    by_page: bool = False,
 ) -> list[dict[str, object]]:
     """Split ``text`` into retrieval chunks.
 
@@ -25,6 +28,11 @@ def chunk_markdown(
     copied from the end of one chunk onto the start of the next. It must be
     smaller than the chunk size. Overlap 0 keeps the previous splitter, which
     repeats an ATX heading on later pieces of that section.
+
+    Each chunk has a ``page`` field. It is the 1-based page or slide number from
+    a ``Page N`` or ``Slide N`` heading, carried onto later chunks until the next
+    one. ``by_page`` splits only on those headings and on ``Sheet:`` headings,
+    so a subsection stays with its page.
     """
     if max_chars < 200:
         max_chars = 200
@@ -38,7 +46,7 @@ def chunk_markdown(
     body = text.replace("\r\n", "\n").replace("\r", "\n").strip()
     if not body:
         return []
-    sections = _sections(body) if by_heading else [("", body)]
+    sections = _sections(body, pages_only=by_page) if by_heading or by_page else [("", body)]
     pieces: list[str] = []
     for heading, section in sections:
         block = section.strip()
@@ -51,7 +59,7 @@ def chunk_markdown(
             pieces.extend(_window(block, max_chars, overlap))
         else:
             pieces.extend(_split_large(block, max_chars, heading))
-    return [_record(index, piece) for index, piece in enumerate(pieces)]
+    return [_record(index, piece, page) for index, piece, page in _with_pages(pieces)]
 
 
 def _window(text: str, max_chars: int, overlap: int) -> list[str]:
@@ -80,8 +88,12 @@ def to_jsonl(chunks: list[dict[str, object]]) -> str:
     return "".join(json.dumps(chunk, ensure_ascii=False) + "\n" for chunk in chunks)
 
 
-def _sections(text: str) -> list[tuple[str, str]]:
-    matches = list(_HEADING.finditer(text))
+def _sections(text: str, *, pages_only: bool = False) -> list[tuple[str, str]]:
+    matches = []
+    for match in _HEADING.finditer(text):
+        if pages_only and not _is_page_boundary(text, match.start()):
+            continue
+        matches.append(match)
     if not matches:
         return [("", text)]
     sections: list[tuple[str, str]] = []
@@ -156,7 +168,7 @@ def _hard_split(paragraph: str, max_chars: int) -> list[str]:
     return pieces
 
 
-def _record(index: int, text: str) -> dict[str, object]:
+def _record(index: int, text: str, page: int | None) -> dict[str, object]:
     heading = ""
     first = text.split("\n", 1)[0].strip()
     if first.startswith("#"):
@@ -165,8 +177,36 @@ def _record(index: int, text: str) -> dict[str, object]:
     return {
         "index": index,
         "heading": heading,
+        "page": page,
         "text": text,
         "chars": len(text),
         "tokens": tokens,
         "tokens_method": method,
     }
+
+
+def _with_pages(pieces: list[str]) -> list[tuple[int, str, int | None]]:
+    """Attach the page or slide that is in force at each chunk."""
+    current: int | None = None
+    found: list[tuple[int, str, int | None]] = []
+    for index, piece in enumerate(pieces):
+        page = _first_page(piece)
+        if page is not None:
+            current = page
+        found.append((index, piece, current))
+    return found
+
+
+def _first_page(text: str) -> int | None:
+    for line in text.splitlines():
+        match = _PAGE.match(line.strip())
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def _is_page_boundary(text: str, start: int) -> bool:
+    end = text.find("\n", start)
+    line = text[start:] if end < 0 else text[start:end]
+    line = line.strip()
+    return _PAGE.match(line) is not None or _SHEET.match(line) is not None

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dungmark"
-version = "0.2.1"
+version = "0.3.0"
 description = "Convert files to clean Markdown for LLMs. Token counts, page markers, and RAG chunks. mcprush.com-0ee86a7289215eb6c50f73e8"
 readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.11"
