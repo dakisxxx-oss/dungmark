@@ -1,5 +1,7 @@
 # dungmark
 
+[![dungmark MCP server](https://mcprush.com/badge/dungmark-mcp/card.svg)](https://mcprush.com/to/dungmark-mcp?ref=badge)
+
 Convert PDF, Office, ODT, RTF, EPUB, HTML, CSV, email, and text files to Markdown for LLMs. Sibling of [DungScraper](https://github.com/dakisxxx-oss/DungScraper). MIT.
 
 <!-- mcp-name: io.github.dakisxxx-oss/dungmark -->
